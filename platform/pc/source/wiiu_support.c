@@ -5,10 +5,15 @@
 #ifdef __WIIU__
 #include "wiiu_support.h"
 
+#include <coreinit/core.h>
 #include <coreinit/debug.h>
+#include <coreinit/mcp.h>
 #include <coreinit/spinlock.h>
+#include <coreinit/systeminfo.h>
 #include <coreinit/time.h>
+#include <coreinit/title.h>
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -128,5 +133,39 @@ const char* WiiU_Init(void) {
     if (chdir(WIIU_DATA_DIR) != 0) return NULL;
     sLogFile = fopen(WIIU_LOG_FILE, "w");
     return WIIU_DATA_DIR;
+}
+void WiiU_LogSystemInfo(void) {
+    int mcp = MCP_Open();
+    MCPSystemVersion version;
+    const OSSystemInfo* system = OSGetSystemInfo();
+    DIR* dir;
+
+    if (mcp >= 0 && MCP_GetSystemVersion(mcp, &version) == 0)
+        printf("[Wii U] System %u.%u.%u%c\n", (unsigned)version.major, (unsigned)version.minor,
+               (unsigned)version.patch, version.region ? version.region : '?');
+    else
+        printf("[Wii U] System version unavailable\n");
+    if (mcp >= 0) MCP_Close(mcp);
+    printf("[Wii U] Title %016llX, main thread on core %u, CPU %u MHz, bus %u MHz\n",
+           (unsigned long long)OSGetTitleID(), (unsigned)OSGetCoreId(),
+           system ? (unsigned)(system->coreClockSpeed / 1000000) : 0u,
+           system ? (unsigned)(system->busClockSpeed / 1000000) : 0u);
+    /* What the folder holds: which ROMs, a save, a replay, the updater's files. */
+    dir = opendir(".");
+    if (dir) {
+        struct dirent* entry;
+        printf("[Wii U] Files in %s:\n", WIIU_DATA_DIR);
+        while ((entry = readdir(dir)) != NULL) {
+            struct stat st;
+            if (entry->d_name[0] == '.') continue;
+            if (stat(entry->d_name, &st) != 0)
+                printf("[Wii U]   %s\n", entry->d_name);
+            else if (S_ISDIR(st.st_mode))
+                printf("[Wii U]   %s/\n", entry->d_name);
+            else
+                printf("[Wii U]   %s (%ld bytes)\n", entry->d_name, (long)st.st_size);
+        }
+        closedir(dir);
+    }
 }
 #endif /* __WIIU__ */

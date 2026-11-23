@@ -9,6 +9,17 @@
 #include "port_gba_mem.h"
 #include "port_lang.h"
 
+#ifdef MZM_PORT_VERSION
+#define MZM_PORT_VERSION_STRING MZM_PORT_VERSION
+#else
+#define MZM_PORT_VERSION_STRING "(no version)"
+#endif
+#ifdef MZM_PORT_BETA
+#define MZM_PORT_BETA_SUFFIX " BETA"
+#else
+#define MZM_PORT_BETA_SUFFIX ""
+#endif
+
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -323,6 +334,8 @@ int main(int argc, char** argv) {
     /* No command line: the ROM and mzm.sav are in the SD card's folder, the
      * game on the TV and the bottom-screen UI on the GamePad. */
     if (!WiiU_Init()) fprintf(stderr, "[Wii U] No SD card folder %s\n", WIIU_DATA_DIR);
+    printf("[PC] mzm %s%s, built %s %s\n", MZM_PORT_VERSION_STRING, MZM_PORT_BETA_SUFFIX, __DATE__, __TIME__);
+    WiiU_LogSystemInfo();
     gPcOptions.layout = SCREENS_TWO_WINDOWS;
     /* A replay in that folder plays instead of the pad, on screen (for
      * testing on Cemu or a console without touching the controls). */

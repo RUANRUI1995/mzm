@@ -18,4 +18,8 @@
  * no SD card. */
 const char* WiiU_Init(void);
 
+/* Writes the system version, title, cores and the files in
+ * WIIU_DATA_DIR to the log. */
+void WiiU_LogSystemInfo(void);
+
 #endif /* WIIU_SUPPORT_H */

@@ -145,6 +145,10 @@ How to write it:
 - **For the player, in English**, 3 to 6 short lines, each starting with `- `.
   What changed in play, not how: no file names, no issue jargon. Draft it from
   `git log <previous tag>..HEAD`, then condense. The user reviews it in the diff.
+  **English is not a style choice here**: the console draws these notes with a 5x7
+  bitmap font that has no CJK glyphs, so a Chinese line shows as nothing at all in
+  UPDATES > WHAT'S NEW. This applies to the Chinese fork too -- its notes are in
+  English.
 - Plain text only: the console draws it with a 5x7 bitmap font, so no tables,
   images or links; `**bold**` and backticks are stripped, `#` headings dropped.
 - **A stable release lists everything since the previous *stable* tag**,

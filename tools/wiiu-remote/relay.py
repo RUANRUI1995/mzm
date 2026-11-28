@@ -21,6 +21,7 @@ Console side (header X-Token: <token>):
 
 Developer side (only from this machine, or with header X-Admin: <--admin-token>):
   GET  /a/consoles              who is connected, when each was last seen
+  POST /a/file?name=F           puts a file in --files for the consoles to fetch
   POST /a/cmd?console=NAME&timeout=S   body {"cmd": ..., "args": {...}}; waits for the answer
 """
 import argparse
@@ -195,6 +196,19 @@ class Handler(BaseHTTPRequestHandler):
                 print(f'[relay] {name}: {label} #{cid} ({len(body)} bytes) -> {path}', flush=True)
                 return self.reply(200, b'{"ok":true}', 'application/json')
             return self.reply(404)
+
+        if url.path == '/a/file':
+            # A build for the consoles to fetch with /c/file (wiiu-link.py update).
+            if not self.is_admin():
+                return self.reply(403)
+            fname = os.path.basename(q.get('name', [''])[0])
+            if not self.relay.files_dir or not fname:
+                return self.reply(400, b'the relay was started without --files, or no name', 'text/plain')
+            os.makedirs(self.relay.files_dir, exist_ok=True)
+            with open(os.path.join(self.relay.files_dir, fname), 'wb') as f:
+                f.write(body)
+            print(f'[relay] file {fname} ({len(body)} bytes) ready for the consoles', flush=True)
+            return self.reply(200, b'{"ok":true}', 'application/json')
 
         if url.path == '/a/cmd':
             if not self.is_admin():

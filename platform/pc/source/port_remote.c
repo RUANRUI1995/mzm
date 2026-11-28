@@ -33,6 +33,9 @@
 #include "structs/game_state.h"
 #include "structs/samus.h"
 #include "ui/port_bottom_ui.h"
+#ifndef PC_NO_SDL
+#include "screens_pc.h"
+#endif
 
 #ifndef MZM_PORT_VERSION
 #define MZM_PORT_VERSION "v0.0.0"
@@ -41,9 +44,18 @@
 #define REMOTE_FILE REMOTE_DIR "/remote.txt"
 #define REMOTE_LOG REMOTE_DIR "/mzm-log.txt"
 #define REMOTE_FIELD_MAX 256
+/* A new build pushed with "update" (the updater's names, platform/pc/source/port_updater_wiiu.c). */
+#define REMOTE_WUHB REMOTE_DIR "/mzm-wiiu.wuhb"
+#define REMOTE_WUHB_PART REMOTE_DIR "/mzm-wiiu.wuhb.part"
+#define REMOTE_WUHB_OLD REMOTE_DIR "/mzm-wiiu.wuhb.old"
 
-/* What the connection thread asked the game's thread for. */
-typedef enum { REQ_NONE, REQ_SHOT_TOP, REQ_SHOT_BOTTOM, REQ_DUMP, REQ_STATE } RemoteRequest;
+/* What the connection thread asked the game's thread for. REQ_DISPLAY_*: what
+ * the TV / the GamePad really shows, read back from the renderer at the next
+ * present (screens_pc.h), not the game's own picture. */
+typedef enum {
+    REQ_NONE, REQ_SHOT_TOP, REQ_SHOT_BOTTOM, REQ_DUMP, REQ_STATE, REQ_DISPLAY_TV, REQ_DISPLAY_PAD
+} RemoteRequest;
+static bool sReadbackAsked; /* under sLock: a REQ_DISPLAY_* is waiting for its present */
 
 static char sUrl[REMOTE_FIELD_MAX];
 static char sToken[REMOTE_FIELD_MAX];
@@ -61,6 +73,7 @@ static uint16_t sKeysMask;
 static uint32_t sKeysFrames;
 static int sConnected; /* 1 up, 0 down; the game's thread shows the change */
 static int sShownConnected = -1;
+static bool sInstalledNotice; /* an "update" put a new build in place: tell the tester */
 
 /* ---- remote.txt -------------------------------------------------------------- */
 
@@ -144,6 +157,45 @@ static long Post(const char* path, const void* body, size_t size, const char* ct
     return status;
 }
 
+static size_t FileWrite(char* ptr, size_t size, size_t nmemb, void* user) {
+    return fwrite(ptr, size, nmemb, (FILE*)user) * size;
+}
+
+/* GET /c/file?name=... into `path`. Returns the HTTP status (0 on a network error). */
+static long Download(const char* name, const char* path) {
+    char url[REMOTE_FIELD_MAX * 2];
+    char tokenHeader[REMOTE_FIELD_MAX + 16];
+    struct curl_slist* headers = NULL;
+    long status = 0;
+    FILE* f;
+    CURL* curl = curl_easy_init();
+    if (!curl) return 0;
+    f = fopen(path, "wb");
+    if (!f) {
+        curl_easy_cleanup(curl);
+        return 0;
+    }
+    snprintf(url, sizeof(url), "%s/c/file?name=%s", sUrl, name);
+    snprintf(tokenHeader, sizeof(tokenHeader), "X-Token: %s", sToken);
+    headers = curl_slist_append(headers, tokenHeader);
+    curl_easy_setopt(curl, CURLOPT_URL, url);
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "mzm-remote/" MZM_PORT_VERSION);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 15L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_LIMIT, 1L);
+    curl_easy_setopt(curl, CURLOPT_LOW_SPEED_TIME, 30L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, FileWrite);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, f);
+    if (curl_easy_perform(curl) == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    fclose(f);
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
+    return status;
+}
+
 static void SendResult(long id, const char* type, const char* label, const void* body, size_t size) {
     char path[128];
     Buffer ignored = { 0 };
@@ -174,6 +226,7 @@ static bool AskGame(RemoteRequest req, uint8_t** data, size_t* size) {
     sReplySize = 0;
     sReplyReady = false;
     sRequest = REQ_NONE;
+    sReadbackAsked = false;
     SDL_UnlockMutex(sLock);
     return ok;
 }
@@ -252,16 +305,44 @@ void Remote_FrameHook(const uint32_t* top, const uint32_t* bottom, uint32_t fram
     if (!sLock) return;
     SDL_LockMutex(sLock);
     connected = sConnected;
+    if (sInstalledNotice) {
+        sInstalledNotice = false;
+        Port_BottomUI_ShowNotice("NEW TEST BUILD", "INSTALLED. CLOSE THE GAME AND OPEN IT AGAIN TO RUN IT.");
+    }
     if (sRequest != REQ_NONE && !sReplyReady) {
+        bool ready = true;
         switch (sRequest) {
             case REQ_SHOT_TOP: sReply = MakePpm(top, 240, 160, &sReplySize); break;
             case REQ_SHOT_BOTTOM: sReply = bottom ? MakePpm(bottom, 320, 240, &sReplySize) : NULL; break;
             case REQ_DUMP: sReply = MakeDump(frame, &sReplySize); break;
             case REQ_STATE: sReply = MakeState(frame, &sReplySize); break;
+            case REQ_DISPLAY_TV:
+            case REQ_DISPLAY_PAD:
+#ifndef PC_NO_SDL
+                if (!sReadbackAsked) {
+                    /* Read at this frame's present, handed over on the next frame. */
+                    Screens_RequestReadback(sRequest == REQ_DISPLAY_TV ? 0 : 1);
+                    sReadbackAsked = true;
+                    ready = false;
+                } else {
+                    uint32_t* px = NULL;
+                    int w = 0, h = 0;
+                    if (Screens_TakeReadback(&px, &w, &h)) {
+                        sReply = px ? MakePpm(px, w, h, &sReplySize) : NULL;
+                        free(px);
+                        sReadbackAsked = false;
+                    } else {
+                        ready = false;
+                    }
+                }
+#endif
+                break;
             default: break;
         }
-        sReplyReady = true;
-        SDL_CondSignal(sDone);
+        if (ready) {
+            sReplyReady = true;
+            SDL_CondSignal(sDone);
+        }
     }
     SDL_UnlockMutex(sLock);
     /* The tester sees whenever someone can drive the game. */
@@ -312,6 +393,23 @@ static void JsonString(const char* json, const char* key, char* out, size_t size
     snprintf(out, size, "%.*s", (int)(end - p), p);
 }
 
+/* CRC32 and size of a file; 0 and -1 if it cannot be read. */
+static uint32_t FileCrc(const char* path, long* size) {
+    FILE* f = fopen(path, "rb");
+    uint8_t* buf;
+    uint32_t crc = 0;
+    *size = -1;
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END);
+    *size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    buf = (uint8_t*)malloc(*size > 0 ? (size_t)*size : 1);
+    if (buf && *size > 0 && fread(buf, 1, (size_t)*size, f) == (size_t)*size) crc = Port_Crc32(buf, (uint32_t)*size);
+    free(buf);
+    fclose(f);
+    return crc;
+}
+
 static void SendFile(long id, const char* label, const char* path) {
     FILE* f = fopen(path, "rb");
     long size;
@@ -357,6 +455,57 @@ static void Run(long id, const char* cmd, const char* json) {
         if (AskGame(strcmp(screen, "bottom") == 0 ? REQ_SHOT_BOTTOM : REQ_SHOT_TOP, &data, &size) && data)
             SendResult(id, "ppm", strcmp(screen, "bottom") == 0 ? "shot-bottom" : "shot", data, size);
         else SendText(id, "shot", "(no picture)");
+    } else if (strcmp(cmd, "display") == 0) {
+        char screen[16];
+        JsonString(json, "screen", screen, sizeof(screen));
+        if (AskGame(strcmp(screen, "pad") == 0 ? REQ_DISPLAY_PAD : REQ_DISPLAY_TV, &data, &size) && data)
+            SendResult(id, "ppm", strcmp(screen, "pad") == 0 ? "display-pad" : "display-tv", data, size);
+        else SendText(id, "display", "(the renderer could not read the picture back)");
+    } else if (strcmp(cmd, "update") == 0) {
+        /* A new build from the relay's --files folder, put in place as the updater
+         * does (the old one kept as .old until the new one is whole). */
+        char name[128], text[256];
+        long status;
+        JsonString(json, "name", name, sizeof(name));
+        if (!name[0] || strchr(name, '/') || strchr(name, '\\')) {
+            SendText(id, "update", "update: give the file name only");
+            return;
+        }
+        remove(REMOTE_WUHB_PART);
+        status = Download(name, REMOTE_WUHB_PART);
+        if (status != 200) {
+            remove(REMOTE_WUHB_PART);
+            snprintf(text, sizeof(text), "update: download failed (%ld)", status);
+            SendText(id, "update", text);
+            return;
+        }
+        {
+            long size = 0, placedSize = 0;
+            const uint32_t crc = FileCrc(REMOTE_WUHB_PART, &size);
+            uint32_t placed;
+            remove(REMOTE_WUHB_OLD);
+            rename(REMOTE_WUHB, REMOTE_WUHB_OLD);
+            if (rename(REMOTE_WUHB_PART, REMOTE_WUHB) != 0) rename(REMOTE_WUHB_OLD, REMOTE_WUHB);
+            /* Checked by reading it back, not by rename's answer: Cemu says yes
+             * and leaves the running WUHB where it was (the file is in use). */
+            placed = FileCrc(REMOTE_WUHB, &placedSize);
+            if (placed != crc || placedSize != size) {
+                snprintf(text, sizeof(text),
+                         "update: downloaded (%ld bytes, CRC32 %08X) but could not replace the WUHB in use; "
+                         "it is left as mzm-wiiu.wuhb.part", size, (unsigned)crc);
+                SendText(id, "update", text);
+                return;
+            }
+            remove(REMOTE_WUHB_OLD);
+            snprintf(text, sizeof(text), "installed %s: %ld bytes, CRC32 %08X; it runs from the next launch", name,
+                     size, (unsigned)crc);
+            fprintf(stdout, "[REMOTE] New build installed (%ld bytes, CRC32 %08X)\n", size, (unsigned)crc);
+            fflush(stdout);
+            SDL_LockMutex(sLock);
+            sInstalledNotice = true;
+            SDL_UnlockMutex(sLock);
+            SendText(id, "update", text);
+        }
     } else if (strcmp(cmd, "dump") == 0) {
         if (AskGame(REQ_DUMP, &data, &size) && data) SendResult(id, "dump", "dump", data, size);
         else SendText(id, "dump", "(the game did not answer)");

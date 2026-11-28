@@ -14,8 +14,16 @@ console (REMOTE=1 build + remote.txt)  --HTTP polls-->  relay.py  <--  wiiu-link
 | File | What |
 |---|---|
 | `relay.py` | The relay. Python standard library only. Keeps every answer under `--data`. |
-| `wiiu-link.py` | The developer's side: `info`, `state`, `log`, `shot`, `dump`, `keys`, `consoles`, `wait`. |
+| `wiiu-link.py` | The developer's side: `info`, `state`, `log`, `shot`, `dump`, `keys`, `update`, `display` (experimental), `consoles`, `wait`. |
 | `platform/pc/source/port_remote.c` | The game's side, built only with `make OS_TARGET=wiiu REMOTE=1`. |
+
+`update FILE.wuhb` uploads a build to the relay (started with `--files`) and has the console put
+it in place for its next launch, checked by reading it back (Cemu cannot replace the WUHB it is
+running: there the build stays as `mzm-wiiu.wuhb.part` and the command says so).
+
+The Wii U builds also log a `[CRC]` line every 300 frames and on each game mode change (EWRAM,
+IWRAM, VRAM, palettes, OAM, I/O and the PPU's picture): the same replay on a real Wii U and on
+Cemu gives the same lines until the first frame where they part.
 
 `dump` writes `N-{vram,bgpltt,objpltt,oam,io}.bin` in GBA byte order, the format of
 `tools/scene-extend/gba_dump.py`, plus `N-ewram.bin` / `N-iwram.bin` as the host keeps them.

@@ -8,6 +8,13 @@
     state                     frame, game mode, area, room, Samus
     log                       the game's mzm-log.txt
     shot OUT.png [bottom]     the frame the game drew (TV, or the GamePad's bottom screen)
+    display OUT.png [pad]     EXPERIMENTAL: the renderer's picture for the TV (or the GamePad),
+                              read back before it is presented. It arrives in the GPU's tiled
+                              layout, not in rows; the layout is still to be undone (Cemu's
+                              copy of GPU memory is not reliable for fitting it: needs a capture
+                              from a real Wii U)
+    update FILE.wuhb          sends a build; the console puts it in place for its next launch
+                              (the relay must run with --files)
     dump DIR [N]              VRAM, palettes, OAM, I/O, EWRAM, IWRAM of one frame, as
                               DIR/N-{vram,bgpltt,objpltt,oam,io}.bin (tools/scene-extend's
                               format, GBA byte order) plus N-ewram.bin / N-iwram.bin as the host keeps them
@@ -138,6 +145,21 @@ def main():
             sys.exit('wiiu-link: shot OUT.png [bottom]')
         data, _ = command(base, con, 'shot', {'screen': 'bottom' if 'bottom' in a.args[1:] else 'top'})
         save_ppm_as(data, a.args[0])
+    elif a.command == 'display':
+        if not a.args:
+            sys.exit('wiiu-link: display OUT.png [pad]')
+        data, rtype = command(base, con, 'display', {'screen': 'pad' if 'pad' in a.args[1:] else 'tv'})
+        if rtype != 'ppm':
+            sys.exit('wiiu-link: ' + data.decode('utf-8', 'replace'))
+        save_ppm_as(data, a.args[0])
+    elif a.command == 'update':
+        if not a.args or not os.path.isfile(a.args[0]):
+            sys.exit('wiiu-link: update FILE.wuhb')
+        name = os.path.basename(a.args[0])
+        with open(a.args[0], 'rb') as f:
+            request(base, f'/a/file?name={name}', f.read(), 300)
+        data, _ = command(base, con, 'update', {'name': name}, timeout=600)
+        print(data.decode('utf-8', 'replace'))
     elif a.command == 'dump':
         if not a.args:
             sys.exit('wiiu-link: dump DIR [N]')

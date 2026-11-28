@@ -147,7 +147,7 @@ endif
 
 # Remote debugging for testers' consoles (source/port_remote.c, tools/wiiu-remote/):
 # REMOTE=1 builds it in, and even then it stays off without remote.txt on the SD card.
-# Published builds never set it. Only main_pc.c and platform_pc.c look at the macro;
+# Published builds never set it. Only main_pc.c, platform_pc.c and port_updater_wiiu.c look at the macro;
 # they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
 REMOTE ?= 0
 ifeq ($(REMOTE),1)
@@ -334,7 +334,7 @@ $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
 $(BUILD)/remote-flag: FORCE
 	@mkdir -p $(dir $@)
 	@echo "$(REMOTE)" | cmp -s - $@ || echo "$(REMOTE)" > $@
-$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o: $(BUILD)/remote-flag
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o $(BUILD)/pc/source/port_updater_wiiu.o: $(BUILD)/remote-flag
 .PHONY: FORCE
 FORCE:
 

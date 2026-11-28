@@ -145,9 +145,23 @@ CHANNEL ?=
 WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
 endif
 
+# Remote debugging for testers' consoles (source/port_remote.c, tools/wiiu-remote/):
+# REMOTE=1 builds it in, and even then it stays off without remote.txt on the SD card.
+# Published builds never set it. Only main_pc.c and platform_pc.c look at the macro;
+# they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
+REMOTE ?= 0
+ifeq ($(REMOTE),1)
+  REMOTE_DEFS := -DPORT_REMOTE
+  REMOTE_SRCS := $(CURDIR)/source/port_remote.c
+  ifneq ($(filter linux linux-ppc,$(OS_TARGET)),)
+    SDL_LIBS += -lcurl
+  endif
+endif
+
 CPPFLAGS := \
 	-DMZM_PORT_VERSION=\"$(PORT_VERSION)\" \
 	$(WIIU_DEFS) \
+	$(REMOTE_DEFS) \
 	-DPORT_NATIVE \
 	-DNON_MATCHING=1 \
 	-DPLATFORM_PC \
@@ -224,6 +238,7 @@ SRCS_PC := \
 	$(FRONTEND_SRCS) \
 	$(CURDIR)/source/audio_pc.c \
 	$(CURDIR)/source/port_trace_pc.c \
+	$(REMOTE_SRCS) \
 	$(OS_SRCS)
 
 OBJS_ROOT := $(patsubst $(ROOT)/%.c, $(BUILD)/root/%.o, $(SRCS_ROOT))
@@ -314,6 +329,14 @@ $(VERSION_STAMP):
 	@rm -f $(BUILD)/version-*.stamp
 	@touch $@
 $(BUILD)/ui/port/ui/port_bottom_ui.o: $(VERSION_STAMP)
+
+# Rewritten only when REMOTE changes, so the two files that look at it rebuild then.
+$(BUILD)/remote-flag: FORCE
+	@mkdir -p $(dir $@)
+	@echo "$(REMOTE)" | cmp -s - $@ || echo "$(REMOTE)" > $@
+$(BUILD)/pc/source/main_pc.o $(BUILD)/pc/source/platform_pc.o: $(BUILD)/remote-flag
+.PHONY: FORCE
+FORCE:
 
 $(BUILD)/pc/%.o: $(CURDIR)/%.c
 	@mkdir -p $(dir $@)

@@ -15,6 +15,7 @@
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
+#include "port_remote.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +85,7 @@ void Platform_PC_Cleanup(void) {
     /* A save still being written (src/sram/sram.c writes it from a thread) reaches mzm.sav. */
     extern void Port_FlushSramWait(void);
     Port_FlushSramWait();
+    Remote_Shutdown();
     Trace_Close();
     Audio_PC_Shutdown();
     Frontend_Close();
@@ -143,6 +145,8 @@ u16 Platform_PC_PollKeys(void) {
     } else {
         sFrameKeys = liveKeys;
     }
+    /* A remote "keys" command (port_remote.h; nothing without REMOTE=1). */
+    sFrameKeys |= Remote_Keys();
     Trace_RecordKeys(sFrame, sFrameKeys);
     /* REG_KEY_INPUT is active low */
     gba_write16(REG_KEY_INPUT, (u16)((~sFrameKeys) & 0x03FF));
@@ -174,6 +178,7 @@ void Platform_PC_AfterVBlank(void) {
     if (BottomActive()) RenderBottom();
     Trace_LogFrame(sFrame, sFrameKeys, sRenderEveryFrame ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
+    Remote_FrameHook(sFramebuffer, BottomActive() ? sBottomFramebuffer : NULL, sFrame);
 
     for (i = 0; i < gPcOptions.shotCount; ++i) {
         if (gPcOptions.shots[i].frame == sFrame) {

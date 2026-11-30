@@ -6,7 +6,7 @@ to a relay; the developer talks to the relay. Nothing listens on the console and
 tester opens no ports.
 
 ```
-console (REMOTE=1 build + remote.txt)  --HTTP polls-->  relay.py  <--  wiiu-link.py (developer)
+console (debug build + remote.txt)    --HTTP polls-->  relay.py  <--  wiiu-link.py (developer)
 ```
 
 ## Pieces
@@ -15,7 +15,7 @@ console (REMOTE=1 build + remote.txt)  --HTTP polls-->  relay.py  <--  wiiu-link
 |---|---|
 | `relay.py` | The relay. Python standard library only. Keeps every answer under `--data`. |
 | `wiiu-link.py` | The developer's side: `info`, `state`, `log`, `shot`, `dump`, `keys`, `update`, `display` (experimental), `consoles`, `wait`. |
-| `platform/pc/source/port_remote.c` | The game's side, built only with `make OS_TARGET=wiiu REMOTE=1`. |
+| `platform/pc/source/port_remote.c` | The game's side, built only into the debug build, `make OS_TARGET=wiiu DEBUG_TOOLS=1` (or `REMOTE=1`). |
 
 `update FILE.wuhb` uploads a build to the relay (started with `--files`) and has the console put
 it in place for its next launch, checked by reading it back (Cemu cannot replace the WUHB it is
@@ -30,8 +30,8 @@ Cemu gives the same lines until the first frame where they part.
 
 ## Nothing secret in the repository or in a published build
 
-- Published builds are made without `REMOTE=1`: the code is not in them.
-- A `REMOTE=1` build stays off unless the game's folder holds `remote.txt`
+- Published builds are made without `DEBUG_TOOLS=1` or `REMOTE=1`: the code is not in them.
+- A debug build stays off unless the game's folder holds `remote.txt`
   (`sd:/wiiu/apps/mzm/remote.txt`), sent to the tester privately:
 
   ```

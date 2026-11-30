@@ -145,8 +145,17 @@ CHANNEL ?=
 WIIU_DEFS := -DUPDATER_PLATFORM=\"wiiu\" -DUPDATER_ASSET_SUFFIX=\".wuhb\" $(if $(filter beta,$(CHANNEL)),-DMZM_PORT_BETA=1)
 endif
 
+# The debug build, as on the 3DS: make OS_TARGET=wiiu DEBUG_TOOLS=1. For now it means remote
+# debugging (below) and nothing else. Published builds never set it.
+DEBUG_TOOLS ?= 0
+ifeq ($(DEBUG_TOOLS),1)
+  REMOTE := 1
+else ifneq ($(DEBUG_TOOLS),0)
+  $(error Unknown DEBUG_TOOLS '$(DEBUG_TOOLS)' -- expected '0' or '1')
+endif
+
 # Remote debugging for testers' consoles (source/port_remote.c, tools/wiiu-remote/):
-# REMOTE=1 builds it in, and even then it stays off without remote.txt on the SD card.
+# REMOTE=1 (or DEBUG_TOOLS=1) builds it in, and even then it stays off without remote.txt on the SD card.
 # Published builds never set it. Only main_pc.c, platform_pc.c and port_updater_wiiu.c look at the macro;
 # they depend on $(BUILD)/remote-flag, which changes when REMOTE does.
 REMOTE ?= 0

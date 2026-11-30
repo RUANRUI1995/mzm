@@ -346,7 +346,9 @@ void Remote_FrameHook(const uint32_t* top, const uint32_t* bottom, uint32_t fram
     }
     SDL_UnlockMutex(sLock);
     /* The tester sees whenever someone can drive the game. */
-    if (connected != sShownConnected) {
+    /* Not at start-up while the first attempt is still under way: "disconnected"
+     * means a connection was lost, not that one has not been made yet. */
+    if (connected != sShownConnected && !(sShownConnected < 0 && !connected)) {
         sShownConnected = connected;
         if (connected)
             Port_BottomUI_ShowNotice("REMOTE DEBUG", "CONNECTED. DELETE REMOTE.TXT TO TURN IT OFF.");

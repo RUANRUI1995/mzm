@@ -42,4 +42,13 @@ void Screens_PumpTouch(void);
 /* bottom may be NULL when the layout does not show it. */
 void Screens_Present(const uint32_t* top, const uint32_t* bottom);
 
+/* What a window really shows: its whole picture as composed for the display
+ * (scaled, both screens placed), read back from the renderer just before the
+ * next present. window 0 is the main one (the TV on the Wii U), 1 the second
+ * (the GamePad). Screens_TakeReadback hands over the pixels once they are
+ * there (0xAABBGGRR words by value; free them); *pixels is NULL if the
+ * renderer could not read them. Returns false while the frame is still due. */
+void Screens_RequestReadback(int window);
+bool Screens_TakeReadback(uint32_t** pixels, int* width, int* height);
+
 #endif /* SCREENS_PC_H */

@@ -7,6 +7,10 @@
 #include <SDL.h>
 
 #include <stdio.h>
+#include <stdlib.h>
+#ifdef __WIIU__
+#include <gx2/event.h>
+#endif
 
 #define TOP_W 240
 #define TOP_H 160
@@ -273,6 +277,53 @@ void Screens_PumpTouch(void) {
     sTouchReleased = false;
 }
 
+/* Screens_RequestReadback: which window, and the pixels once read. */
+static int sReadbackWindow = -1;
+static bool sReadbackDone;
+static uint32_t* sReadbackPixels;
+static int sReadbackW, sReadbackH;
+
+void Screens_RequestReadback(int window) {
+    free(sReadbackPixels);
+    sReadbackPixels = NULL;
+    sReadbackDone = false;
+    sReadbackWindow = window;
+}
+
+bool Screens_TakeReadback(uint32_t** pixels, int* width, int* height) {
+    if (!sReadbackDone) return false;
+    *pixels = sReadbackPixels;
+    *width = sReadbackW;
+    *height = sReadbackH;
+    sReadbackPixels = NULL;
+    sReadbackDone = false;
+    return true;
+}
+
+static void Readback(ScreenWindow* sw) {
+    int w = 0, h = 0;
+    uint32_t* px = NULL;
+    if (SDL_GetRendererOutputSize(sw->renderer, &w, &h) == 0 && w > 0 && h > 0) {
+#ifdef __WIIU__
+        /* The draws are still queued for the GPU: send them and wait until it has
+         * drawn them, or the read sees the target before this frame. */
+        SDL_RenderFlush(sw->renderer);
+        GX2DrawDone();
+#endif
+        px = (uint32_t*)malloc((size_t)w * (size_t)h * sizeof(uint32_t));
+        if (px && SDL_RenderReadPixels(sw->renderer, NULL, SDL_PIXELFORMAT_ABGR8888, px, w * (int)sizeof(uint32_t)) != 0) {
+            fprintf(stderr, "[Screens] Cannot read the picture back: %s\n", SDL_GetError());
+            free(px);
+            px = NULL;
+        }
+    }
+    sReadbackPixels = px;
+    sReadbackW = w;
+    sReadbackH = h;
+    sReadbackDone = true;
+    sReadbackWindow = -1;
+}
+
 static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, const uint32_t* bottom) {
     if (!sw->window) return;
     PlaceRects(sw, second);
@@ -286,6 +337,7 @@ static void PresentWindow(ScreenWindow* sw, bool second, const uint32_t* top, co
         SDL_UpdateTexture(sw->bottom, NULL, bottom, BOTTOM_W * (int)sizeof(uint32_t));
         SDL_RenderCopy(sw->renderer, sw->bottom, NULL, &sw->bottomRect);
     }
+    if (sReadbackWindow == (second ? 1 : 0)) Readback(sw);
     SDL_RenderPresent(sw->renderer);
 }
 

@@ -1,6 +1,7 @@
 /* PC reference build (Linux and Windows): command line, ROM loading, crash
  * reports and the GBA address-range reservation. See ../README.md. */
 #include "platform_pc.h"
+#include "port_remote.h"
 #include "platform_pc_options.h"
 #include "port_trace_pc.h"
 #include "screens_pc.h"
@@ -8,6 +9,17 @@
 #include "port_rom.h"
 #include "port_gba_mem.h"
 #include "port_lang.h"
+
+#ifdef MZM_PORT_VERSION
+#define MZM_PORT_VERSION_STRING MZM_PORT_VERSION
+#else
+#define MZM_PORT_VERSION_STRING "(no version)"
+#endif
+#ifdef MZM_PORT_BETA
+#define MZM_PORT_BETA_SUFFIX " BETA"
+#else
+#define MZM_PORT_BETA_SUFFIX ""
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -323,6 +335,8 @@ int main(int argc, char** argv) {
     /* No command line: the ROM and mzm.sav are in the SD card's folder, the
      * game on the TV and the bottom-screen UI on the GamePad. */
     if (!WiiU_Init()) fprintf(stderr, "[Wii U] No SD card folder %s\n", WIIU_DATA_DIR);
+    printf("[PC] mzm %s%s, built %s %s\n", MZM_PORT_VERSION_STRING, MZM_PORT_BETA_SUFFIX, __DATE__, __TIME__);
+    WiiU_LogSystemInfo();
     gPcOptions.layout = SCREENS_TWO_WINDOWS;
     /* A replay in that folder plays instead of the pad, on screen (for
      * testing on Cemu or a console without touching the controls). */
@@ -489,6 +503,10 @@ int main(int argc, char** argv) {
                 (unsigned int)gRomSize, (void*)gRomData, (void*)gEwram);
         if (!CheckHostBuffers()) return 1;
     }
+
+    /* Remote debugging (port_remote.h): only built with REMOTE=1, and only on with
+     * remote.txt next to the game; read before the save directory is entered. */
+    Remote_Init();
 
     /* 2. Where mzm.sav lives (the game opens it relative to the current directory) */
     if (!saveDir && (replayPath || tracePath)) {

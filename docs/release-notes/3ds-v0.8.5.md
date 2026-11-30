@@ -1,0 +1,2 @@
+- RetroAchievements: several achievements could never unlock, among them Imago without taking damage, the Chozodia stealth section, unlocking Time Attack and the ending ones that check the in-game time. The game now reads the memory they look at from the right place.
+- RetroAchievements: when several achievements unlock at once, each one now gets its own notification, one after another, instead of only the last.

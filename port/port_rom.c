@@ -3,6 +3,9 @@
 #include "port_constructor_init.h"
 #include "structs/game_state.h"
 #include "constants/game_state.h"
+#ifdef PLATFORM_PC
+#include "port_rom_info.h"
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -156,6 +159,17 @@ extern void Platform_PC_FreeRom(void* mem);
         PORT_ROM_FREE(buffer);
         return 0;
     }
+
+#ifdef PLATFORM_PC
+    /* Say which dump it is (the log of a player's console is the report).
+     * A beta prototype has a retail game code but another layout: binding
+     * its tables crashes, so it is refused here. */
+    if (Port_RomLogInfo(stdout, buffer, (u32)size) == PORT_ROM_DUMP_BETA) {
+        fprintf(stderr, "[ROM] Refusing the beta prototype: use a retail dump\n");
+        PORT_ROM_FREE(buffer);
+        return 0;
+    }
+#endif
 
     PortRomRegion region = DetectRegion(buffer, (u32)size);
     if (region == PORT_ROM_REGION_UNKNOWN) {

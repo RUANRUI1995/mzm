@@ -6,6 +6,7 @@
 #include "platform_pc_options.h"
 #include "port_trace_pc.h"
 #include "port_rom.h"
+#include "port_rom_info.h"
 #include "gba.h"
 #include "port_gba_mem.h"
 #include "virtuappu.h"
@@ -15,6 +16,7 @@
 #include "port_bottom_ui.h"
 #include "port_draw2d.h"
 #include "audio_pc.h"
+#include "port_remote.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +86,7 @@ void Platform_PC_Cleanup(void) {
     /* A save still being written (src/sram/sram.c writes it from a thread) reaches mzm.sav. */
     extern void Port_FlushSramWait(void);
     Port_FlushSramWait();
+    Remote_Shutdown();
     Trace_Close();
     Audio_PC_Shutdown();
     Frontend_Close();
@@ -143,6 +146,8 @@ u16 Platform_PC_PollKeys(void) {
     } else {
         sFrameKeys = liveKeys;
     }
+    /* A remote "keys" command (port_remote.h; nothing without REMOTE=1). */
+    sFrameKeys |= Remote_Keys();
     Trace_RecordKeys(sFrame, sFrameKeys);
     /* REG_KEY_INPUT is active low */
     gba_write16(REG_KEY_INPUT, (u16)((~sFrameKeys) & 0x03FF));
@@ -163,6 +168,28 @@ static void ExitRun(void) {
     exit(0);
 }
 
+#ifdef __WIIU__
+/* A line of CRC32s in the log every 300 frames and whenever the game mode
+ * changes: the game's memories and the picture the PPU made. The same replay
+ * on a real Wii U and on Cemu (both big-endian, so the same bytes) gives the
+ * same lines until something differs; the first line that does says on which
+ * frame and where -- the game's state, or only the picture. */
+static void LogStateCrcs(void) {
+    static int sLastMode = -1;
+    const int mode = (uint8_t)gMainGameMode;
+    if (sFrame % 300 != 0 && mode == sLastMode) return;
+    sLastMode = mode;
+    printf("[CRC] frame %u mode %02X/%02X ewram %08X iwram %08X vram %08X pal %08X %08X oam %08X io %08X pic %08X\n",
+           (unsigned)sFrame, (unsigned)mode, (unsigned)(uint8_t)gSubGameMode1,
+           (unsigned)Port_Crc32(gEwram, sizeof(gEwram)), (unsigned)Port_Crc32(gIwram, sizeof(gIwram)),
+           (unsigned)Port_Crc32(gVram, sizeof(gVram)), (unsigned)Port_Crc32((const uint8_t*)gBgPltt, sizeof(gBgPltt)),
+           (unsigned)Port_Crc32((const uint8_t*)gObjPltt, sizeof(gObjPltt)),
+           (unsigned)Port_Crc32((const uint8_t*)gOamMem, sizeof(gOamMem)), (unsigned)Port_Crc32(gIoMem, sizeof(gIoMem)),
+           (unsigned)Port_Crc32((const uint8_t*)sFramebuffer, sizeof(sFramebuffer)));
+    fflush(stdout);
+}
+#endif
+
 void Platform_PC_AfterVBlank(void) {
     int i;
 
@@ -174,6 +201,10 @@ void Platform_PC_AfterVBlank(void) {
     if (BottomActive()) RenderBottom();
     Trace_LogFrame(sFrame, sFrameKeys, sRenderEveryFrame ? sFramebuffer : NULL,
                    BottomActive() ? sBottomFramebuffer : NULL);
+    Remote_FrameHook(sFramebuffer, BottomActive() ? sBottomFramebuffer : NULL, sFrame);
+#ifdef __WIIU__
+    LogStateCrcs();
+#endif
 
     for (i = 0; i < gPcOptions.shotCount; ++i) {
         if (gPcOptions.shots[i].frame == sFrame) {

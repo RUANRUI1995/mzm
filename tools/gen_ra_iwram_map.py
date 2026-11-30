@@ -9,49 +9,39 @@ right byte.
 
 IWRAM is not.  Its globals are ordinary C variables in src/globals1.c and
 src/globals2.c, placed by the host compiler wherever it likes, so an RA
-IWRAM address means nothing on its own.  On the GBA they land at fixed
-offsets because agbcc emits them into the `iwram_data` section in
-declaration order, packed at their natural alignment (see linker.ld).
+IWRAM address means nothing on its own.  This script pairs each of them with
+its address on the GBA, so the RA memory-read callback can translate one
+into the other.  It emits platform/3ds/source/port_ra_iwram_map.c, which is
+committed: the generator needs the matching GBA build and a cross compiler,
+a plain 3DS build needs neither.
 
-This script reconstructs that GBA layout -- declaration order, natural
-alignment -- and pairs each variable with its address in *this* build, so
-the RA memory-read callback can translate one into the other.  It emits
-platform/3ds/source/port_ra_iwram_map.c, which is committed: the generator
-needs a cross compiler and the network, a plain build needs neither.
+The GBA addresses are read from the linker map of the matching GBA build
+(`make` at the repository root writes mzm_us.map; the EU and JP builds lay
+IWRAM out identically).  They are not reconstructed: an earlier version of
+this script rebuilt the layout from declaration order and alignment rules,
+and got 282 of 360 variables wrong by 1 to 290 bytes -- the in-game timer,
+the Chozodia alarm, the sprite array and the ending results among them --
+which is what kept several achievements from ever unlocking (#41).
 
-Sizes and alignments are not guessed.  A probe translation unit is compiled
-with the real build flags and asked for sizeof, __alignof__ and
-__builtin_classify_type of every variable; the values are read back out of
-the object file, since the probe is cross-compiled for the 3DS and cannot be
-run here.  Alignment is then the type's natural alignment, raised to four
-bytes for aggregates -- structs, unions and arrays.  That last rule is not a
-guess either: it is what ARM GCC's ARM_EXPAND_ALIGNMENT does, and laying the
-declarations out under it reproduces the addresses the code notes give.
-
-The walk is also floored by this build's own layout.  Compiling globals1.c
-and globals2.c with -fno-toplevel-reorder makes devkitARM's GCC emit the
-same declaration-ordered, word-aligned-aggregate layout agbcc produced, and
-where the two disagree it is always GCC leaving a byte more room, never
-less.  So a variable is placed at whichever is later, the sequential walk or
-GCC's own offset for it: an anchor's correction then propagates forward only
-until the compiler's layout catches up again, which is what the notes show
-happening.
+Sizes come from this build: a probe translation unit is compiled with the
+3DS flags and asked for sizeof of every variable, read back out of the
+object file.  Where a variable is larger here than the gap the GBA leaves
+before the next one, the entry is trimmed to that gap and reported: those
+are structs whose fields may not line up inside, and an achievement that
+reads one of those fields would need a per-field mapping.
 
 The result is checked against RetroAchievements' own public code notes
 (dorequest.php?r=codenotes2), which describe ~120 of these addresses in
 English, in two ways:
 
   * no noted address may land in padding between two variables -- notes
-    describe real state, so a note in a gap means the walk has drifted;
+    describe real state, so a note in a gap means something is off;
   * every pairing in EXPECTED, read off the notes by hand, must hold.
 
-Both are hard errors.  Where a note proves the layout drifts anyway -- a
-struct the decomp declares a byte short of the original, say -- an ANCHORS
-entry pins that variable to the address the notes give and the walk resumes
-from there.
+Both are hard errors.
 
-Usage:
-    DEVKITARM=/opt/devkitpro/devkitARM python3 tools/gen_ra_iwram_map.py
+Usage (after `make` has built the matching GBA ROM):
+    DEVKITARM=/opt/devkitpro/devkitARM python3 tools/gen_ra_iwram_map.py [--gba-map mzm_us.map]
 """
 
 import argparse
@@ -69,54 +59,6 @@ OUT_C = "platform/3ds/source/port_ra_iwram_map.c"
 NOTES_URL = "https://retroachievements.org/dorequest.php?r=codenotes2&g=534"
 
 IWRAM_SIZE = 0x8000
-
-# __builtin_classify_type results for record, union and array.
-AGGREGATE_TYPE_CLASSES = (12, 13, 14)
-
-# Variables pinned to an address the code notes prove, overriding the
-# sequential walk from the previous variable.  Each one is a place where the
-# decomp's declarations do not reproduce the original layout byte for byte;
-# the walk continues normally from the anchor.  Keep the evidence.
-ANCHORS = {
-    # 0x2c "[8-bit] Difficulty", 0x2d "Mothership Doors switch", 0x2e "Time
-    # Attack switch" -- one byte more precedes gDifficulty on the original
-    # than the decomp's 3-byte struct GameCompletion accounts for.  The slack
-    # is reabsorbed by the padding before gMusicTrackInfo, which the notes
-    # independently place back at 0x30.
-    "gDifficulty": 0x2C,
-    # 0x63 "Number of Items collected in Brinstar" .. 0x69 "... in Chozodia":
-    # seven of the eight area counters, so the array starts at 0x63.  GCC
-    # gives a u8[8] four-byte alignment, agbcc did not.
-    "gNumberOfItemsCollected": 0x63,
-    # 0x95c "[8-bit] Escape Timer Flag", 0x95d "Escape Timer - Frame Timer",
-    # then 0x95e-0x963 for the six digits, which is gCurrentEscapeStatus,
-    # gEscapeTimerCounter and gEscapeTimerDigits in that order.  Anchoring
-    # the first satisfies the flag and the frame timer.
-    "gCurrentEscapeStatus": 0x95C,
-    # ...and the digits themselves follow immediately, 0x95e-0x963.  Both
-    # compilers put struct EscapeDigits on a word boundary even though it is
-    # declared PACKED; the original did not.
-    "gEscapeTimerDigits": 0x95E,
-    # 0x13d4 "[8-bit] Samus Pose" through 0x13f5, matching struct SamusData
-    # field for field -- 0x13e6 "[16-bit] Samus Horizontal Coordinates" is
-    # xPosition at +18, and gSamusDataCopy lands on 0x13f4 "Previous
-    # Animation State" / 0x13f5 "Previous Collision State".
-    "gSamusData": 0x13D4,
-    # 0x1530 "[16-bit] Maximum Energy" .. 0x1542 "[8-bit] Suit Type": the
-    # whole of struct Equipment, field for field, starting four bytes below
-    # where this build's compiler puts it.  0x153c, the unlocked-upgrades
-    # bitfield the Charge Beam achievement reads, depends on this.
-    "gEquipment": 0x1530,
-    # 0x13f4 "[8-bit] Previous Animation State" / 0x13f5 "Previous Collision
-    # State" -- pose and standingStatus of the previous frame's copy.  It
-    # needs its own anchor because gSamusData above it moved earlier, and the
-    # compiler's own offset would otherwise pull this one back.
-    "gSamusDataCopy": 0x13F4,
-    # 0x1418 "[8-bit] Weapon Cooldown".  Pinned so that gEquipment being
-    # pulled down to 0x1530 does not drag the variables between them below
-    # where the notes put this one.
-    "gSamusWeaponInfo": 0x1418,
-}
 
 # Pairings read directly off the code notes.  These are the assertions that
 # make the reconstruction checkable rather than plausible.
@@ -136,8 +78,9 @@ EXPECTED = {
     0x0059: "gMinimapX",               # [8-bit] Minimap Horizontal Coordinate
     0x005A: "gMinimapY",               # [8-bit] Minimap Vertical Coordinate
     0x0063: "gNumberOfItemsCollected", # [8-bit] Items collected in Brinstar
-    0x0150: "gBestCompletionTimes",    # [8-bit] In-Game Timer - Hours
-    0x01A8: "gSpriteData",             # [16-bit] Chozodia Alert Timer
+    0x0150: "gInGameTimer",            # [8-bit] In-Game Timer - Hours
+    0x01A8: "gAlarmTimer",             # [16-bit] Chozodia Alert Timer
+    0x01AC: "gSpriteData",             # Entity Array
     0x095C: "gCurrentEscapeStatus",    # [8-bit] Escape Timer Flag
     0x095E: "gEscapeTimerDigits",      # [8-bit] Escape Timer - 1st Digit of Centiseconds
     0x0C70: "gMainGameMode",           # [8-bit] Game State
@@ -146,7 +89,7 @@ EXPECTED = {
     0x1380: "gChangedInput",           # [16-bit] Input Map Single Frame
     0x13D4: "gSamusData",              # [8-bit] Samus Pose
     0x13F4: "gSamusDataCopy",          # [8-bit] Previous Animation State
-    0x1418: "gSamusWeaponInfo",        # [8-bit] Weapon Cooldown
+    0x1414: "gSamusWeaponInfo",        # [8-bit] L-Aiming State
     0x1530: "gEquipment",              # [16-bit] Maximum Energy
 }
 
@@ -155,12 +98,6 @@ NOTE_EXCEPTIONS = {
     # A header the note author left on the first address ("Credit to @Brian
     # and Ghal416 for the original code notes"), not a description of 0x0000.
     0x0000,
-    # 0x1414-0x1417 ("L-Aiming State", "Shot Type", "Equipped Sub-Weapon
-    # Type", "Selected Missile Type") sit just past the end of
-    # gSamusDataCopy: the original's SamusData carries four bytes that the
-    # decomp's struct does not declare, so there is nothing here to point
-    # at.  No achievement in set 534 reads them.
-    0x1414, 0x1415, 0x1416, 0x1417,
 }
 
 
@@ -219,81 +156,38 @@ def probe_metrics(names, cc, cflags):
     return {name: values[i * 3:i * 3 + 3] for i, name in enumerate(names)}
 
 
-def compiler_offsets(cc, cflags):
-    """Where devkitARM's GCC puts each variable, in declaration order.
-
-    -fno-toplevel-reorder stops GCC emitting the definitions backwards, at
-    which point its `iwram_data` layout is agbcc's layout in all but a few
-    places.  globals2.c follows globals1.c; on the GBA a little libgcc .bss
-    sits between them (see linker.ld), but that is far past the last address
-    RetroAchievements looks at, so it is not modelled.
-    """
-    build = os.path.join(ROOT, "platform/3ds/build/ra_probe")
-    os.makedirs(build, exist_ok=True)
-    nm = os.path.join(os.path.dirname(cc), "arm-none-eabi-nm")
-
+def load_gba_map(path):
+    """IWRAM symbol -> offset, from the GBA build's linker map."""
     offsets = {}
-    base = 0
-    for path in GLOBALS:
-        obj = os.path.join(build, os.path.basename(path).replace(".c", ".o"))
-        subprocess.run([cc] + cflags + ["-fno-toplevel-reorder", "-c",
-                                        os.path.join(ROOT, path), "-o", obj], check=True)
-        end = base
-        for line in subprocess.run([nm, "-S", obj], check=True,
-                                   capture_output=True, text=True).stdout.splitlines():
-            fields = line.split()
-            if len(fields) != 4:
-                continue
-            offset, size = int(fields[0], 16), int(fields[1], 16)
-            offsets[fields[3]] = base + offset
-            end = max(end, base + offset + size)
-        base = (end + 3) & ~3
+    with open(path, encoding="utf-8", errors="replace") as handle:
+        for line in handle:
+            match = re.match(r"\s+0x(030[0-9a-fA-F]{5})\s+([A-Za-z_]\w*)\s*$", line)
+            if match:
+                offsets.setdefault(match.group(2), int(match.group(1), 16) - 0x03000000)
+    if not offsets:
+        raise SystemExit("no IWRAM symbols in %s: is it the GBA build's map?" % path)
     return offsets
 
 
-def lay_out(names, metrics, compiled):
-    """Walk the declarations the way agbcc did: in order, aggregates on words."""
-    layout = []
-    offset = 0
-    for name in names:
-        size, align, type_class = metrics[name]
-        align = max(align, 1)
-        # ARM_EXPAND_ALIGNMENT: aggregates -- record, union, array -- are
-        # placed on a word boundary even when their type does not need it.
-        if type_class in AGGREGATE_TYPE_CLASSES and align < 4:
-            align = 4
-        if name in ANCHORS:
-            offset = ANCHORS[name]
-        else:
-            if offset % align:
-                offset += align - (offset % align)
-            offset = max(offset, compiled.get(name, 0))
-        layout.append((offset, size, name))
-        offset += size
-    if offset > IWRAM_SIZE:
-        raise SystemExit("layout overflows IWRAM: 0x%x > 0x%x" % (offset, IWRAM_SIZE))
+def lay_out(names, metrics, gba):
+    """Each variable at its GBA address, with this build's size."""
+    missing = [name for name in names if name not in gba]
+    if missing:
+        raise SystemExit("not in the GBA map: " + ", ".join(missing))
 
-    # An anchor that pulls a variable earlier leaves the ones declared before
-    # it sitting too high -- the forward walk had no way to know the
-    # correction was coming.  Push them back down, in reverse, so declaration
-    # order still holds.
-    for index in range(len(layout) - 2, -1, -1):
-        offset, size, name = layout[index]
-        if name in ANCHORS:
-            continue  # the notes put it here; nothing else may move it
-        limit = layout[index + 1][0] - size
-        if offset > limit:
-            layout[index] = (limit, size, name)
+    # A name declared in both branches of an #ifdef is still one variable.
+    layout = sorted((gba[name], metrics[name][0], name) for name in dict.fromkeys(names))
+    if layout[-1][0] + layout[-1][1] > IWRAM_SIZE:
+        raise SystemExit("layout overflows IWRAM")
 
-    # Where two entries still overlap, the decomp declares a variable a few
-    # bytes longer than the original did.  Trim the earlier one so the table
-    # stays a partition of the address space and the later -- note-backed --
-    # variable owns the overlap.  The bytes lost are ones the original did
-    # not have.
     trimmed = []
     for index, (offset, size, name) in enumerate(layout):
         if index + 1 < len(layout):
-            size = min(size, layout[index + 1][0] - offset)
+            gap = layout[index + 1][0] - offset
+            if size > gap:
+                print("note: %s is %d bytes here but %d on the GBA; mapped as %d"
+                      % (name, size, gap, gap), file=sys.stderr)
+                size = gap
         if size > 0:
             trimmed.append((offset, size, name))
     return trimmed
@@ -344,10 +238,10 @@ def emit(layout, checked, out_path):
         " *",
         " * Maps a RetroAchievements IWRAM address (GBA 0x03000000 + offset) onto",
         " * the decomp global that lives there, so rcheevos reads the same bytes the",
-        " * achievement author was looking at.  The generator explains how the GBA",
-        " * layout is reconstructed and how it is checked; regenerate with:",
+        " * achievement author was looking at.  The addresses come from the GBA",
+        " * build's linker map; regenerate with:",
         " *",
-        " *     DEVKITARM=/opt/devkitpro/devkitARM python3 tools/gen_ra_iwram_map.py",
+        " *     make && DEVKITARM=/opt/devkitpro/devkitARM python3 tools/gen_ra_iwram_map.py",
         " *",
         " * Agrees with %d RetroAchievements code notes as of generation." % checked,
         " */",
@@ -373,7 +267,7 @@ def emit(layout, checked, out_path):
         "    (unsigned int)(sizeof(gPortRaIwramMap) / sizeof(gPortRaIwramMap[0]));",
         "",
     ]
-    with open(out_path, "w", encoding="utf-8") as handle:
+    with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write("\n".join(lines))
 
 
@@ -382,6 +276,8 @@ def main():
     parser.add_argument("--notes", help="local copy of the codenotes2 JSON")
     parser.add_argument("--cc", default=os.environ.get("RA_MAP_CC"))
     parser.add_argument("--dump", action="store_true", help="print the layout")
+    parser.add_argument("--gba-map", default=os.path.join(ROOT, "mzm_us.map"),
+                        help="linker map of the matching GBA build (default: mzm_us.map)")
     args = parser.parse_args()
 
     devkitarm = os.environ.get("DEVKITARM", "/opt/devkitpro/devkitARM")
@@ -403,8 +299,7 @@ def main():
     for path in GLOBALS:
         names += parse_declarations(path)
 
-    layout = lay_out(names, probe_metrics(names, cc, cflags),
-                     compiler_offsets(cc, cflags))
+    layout = lay_out(names, probe_metrics(names, cc, cflags), load_gba_map(args.gba_map))
 
     if args.dump:
         for offset, size, name in layout:

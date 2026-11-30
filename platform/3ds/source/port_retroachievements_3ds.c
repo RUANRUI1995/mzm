@@ -74,15 +74,42 @@ static char sRAToken[64] = "";
 static RetroAchievementsStatus sRAStatus = RA_STATUS_DISABLED;
 static char sLastStatusMsg[64] = "";
 
-/* Active toast notification */
-static struct {
+typedef struct {
     bool active;
     uint32_t timer;
     char title[64];
     char badge[16];
     uint32_t points;
     bool hardcore;
-} sToast = { false, 0, "", "", 0, false };
+} RaToast;
+
+/* Active toast notification */
+static RaToast sToast = { false, 0, "", "", 0, false };
+
+/* Unlocks that arrive while a toast is on screen wait here and are shown one
+ * after another. Several achievements can trigger on the same frame (an item
+ * pickup that also completes a set of items, say); before the queue each new
+ * toast replaced the one on screen, so only the last of them was ever seen.
+ * The game thread adds to it (EventHandler) and Port_RA_Update takes from
+ * it, so both go through sToastLock. A full queue drops the newest toast,
+ * never the unlock itself. */
+#define RA_TOAST_QUEUE_MAX 8
+static RaToast sToastQueue[RA_TOAST_QUEUE_MAX];
+static int sToastQueueHead = 0;
+static int sToastQueueCount = 0;
+static LightLock sToastLock;
+static bool sToastLockReady = false;
+
+/* Port_RA_Update runs every frame from the bottom screen, before
+ * Port_RA_Init may have run, so the lock is set up on first use. The UI
+ * thread gets there first; unlocks only arrive after Port_RA_Init. */
+static void ToastLock(void) {
+    if (!sToastLockReady) {
+        LightLock_Init(&sToastLock);
+        sToastLockReady = true;
+    }
+    LightLock_Lock(&sToastLock);
+}
 
 /* The unlock sting. It used to be MUSIC_GETTING_TANK_JINGLE (0x3A) played
  * through the decomp sound engine, but that engine mixes everything into one
@@ -997,20 +1024,40 @@ static void RefreshAchievementList(void) {
 /* Events                                                                    */
 /* ========================================================================= */
 
-static void ShowUnlockToast(const rc_client_achievement_t* achievement) {
+/* Puts a toast on screen and plays the sting. Called with sToastLock held. */
+static void StartToastLocked(const RaToast* toast) {
+    sToast = *toast;
     sToast.active = true;
     sToast.timer = 180; /* 3 seconds at 60fps */
-    snprintf(sToast.title, sizeof(sToast.title), "%s",
-             achievement->title ? achievement->title : "");
-    snprintf(sToast.badge, sizeof(sToast.badge), "%s", achievement->badge_name);
-    sToast.points = achievement->points;
-    /* Snapshot the mode the unlock counted for, so a later hardcore toggle
-     * cannot relabel a toast that is still on screen. */
-    sToast.hardcore = sRAHardcore;
 
     if (sRANotifSound) {
         Port_MzmAudio_PlayRaUnlockSound();
     }
+}
+
+static void ShowUnlockToast(const rc_client_achievement_t* achievement) {
+    RaToast toast;
+
+    memset(&toast, 0, sizeof(toast));
+    snprintf(toast.title, sizeof(toast.title), "%s",
+             achievement->title ? achievement->title : "");
+    snprintf(toast.badge, sizeof(toast.badge), "%s", achievement->badge_name);
+    toast.points = achievement->points;
+    /* Snapshot the mode the unlock counted for, so a later hardcore toggle
+     * cannot relabel a toast that is still on screen. */
+    toast.hardcore = sRAHardcore;
+
+    ToastLock();
+    if (!sToast.active) {
+        StartToastLocked(&toast);
+    } else if (sToastQueueCount < RA_TOAST_QUEUE_MAX) {
+        int slot = (sToastQueueHead + sToastQueueCount) % RA_TOAST_QUEUE_MAX;
+        sToastQueue[slot] = toast;
+        ++sToastQueueCount;
+    } else {
+        LogLine("TOAST QUEUE FULL: '%s' not shown", toast.title);
+    }
+    LightLock_Unlock(&sToastLock);
 }
 
 static void EventHandler(const rc_client_event_t* event, rc_client_t* client) {
@@ -1297,6 +1344,7 @@ void Port_RA_Update(void) {
         rc_client_idle(sClient);
     }
 
+    ToastLock();
     if (sToast.active) {
         if (sToast.timer > 0) {
             --sToast.timer;
@@ -1304,6 +1352,12 @@ void Port_RA_Update(void) {
             sToast.active = false;
         }
     }
+    if (!sToast.active && sToastQueueCount > 0) {
+        StartToastLocked(&sToastQueue[sToastQueueHead]);
+        sToastQueueHead = (sToastQueueHead + 1) % RA_TOAST_QUEUE_MAX;
+        --sToastQueueCount;
+    }
+    LightLock_Unlock(&sToastLock);
 }
 
 void Port_RA_EvaluateTriggers(void) {
@@ -1381,15 +1435,17 @@ void Port_RA_SetNotifyOnTopScreen(bool onTop) { sRANotifyTop = onTop; }
  * Same struct a real unlock fills, so it honours the bottom/top setting and
  * the on-screen duration exactly. */
 void Port_RA_ShowPreviewToast(void) {
-    sToast.active = true;
-    sToast.timer = 180; /* 3 s at 60 fps, same as a real unlock */
-    snprintf(sToast.title, sizeof(sToast.title), "%s", "VISTA PREVIA");
-    sToast.badge[0] = '\0'; /* no badge -> drawn trophy fallback */
-    sToast.points = 5;
-    sToast.hardcore = false;
-    if (sRANotifSound) {
-        Port_MzmAudio_PlayRaUnlockSound();
-    }
+    RaToast toast;
+
+    memset(&toast, 0, sizeof(toast));
+    snprintf(toast.title, sizeof(toast.title), "%s", "VISTA PREVIA");
+    toast.badge[0] = '\0'; /* no badge -> drawn trophy fallback */
+    toast.points = 5;
+    toast.hardcore = false;
+
+    ToastLock();
+    StartToastLocked(&toast); /* 3 s at 60 fps, same as a real unlock */
+    LightLock_Unlock(&sToastLock);
 }
 
 const char* Port_RA_GetUsername(void) { return sRAUsername; }

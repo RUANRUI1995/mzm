@@ -1,5 +1,15 @@
 # Metroid: Zero Mission — Nintendo 3DS Port
 
+## 中文说明（本 Fork）
+
+本仓库是 [tinaut1986/mzm](https://github.com/tinaut1986/mzm) 的中文化 fork。一个安装包在运行时识别区域，支持 **US / EU / JP / CN** 四个版本的 ROM。
+
+**游戏画面上的中文全部来自 ROM 本身**：CN 区域使用 iQue 官方中文版 ROM 自带字库，端口不翻译、不覆盖上屏内容。端口负责的是**下屏中文界面**：地图、状态、即时存档、成就、选项等标签页以及存档选择、难度、按钮映射等文字都提供中文，可在语言选项中切换。
+
+**版本规则**：仅当上游发布新版本 tag 时才发布 `vX.Y.Zc`（上游版本 + `c`）；上游只有普通提交时只合并、不发版。发布说明用英文——3DS 下屏控制台的 5×7 点阵字库没有 CJK 字形，中文会显示为空白。
+
+---
+
 <p align="center">
   <img src="screenshots/preview.png" alt="Metroid: Zero Mission 3DS Preview" width="400">
 </p>
